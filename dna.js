@@ -8495,6 +8495,39 @@ function exportReqMsg(k) {
     toast('已导出消息 #' + m.i + '（' + body.length + ' 字）');
 }
 
+/* DNA Pro V2：仅用于发送前的姓名、别称和形态匹配。
+   只排除配对完整的辅助区块。未闭合的标签不能吞掉后续剧情。 */
+function dnaProV2MatchSource(source) {
+    const text = String(source || '');
+    const counts = {ta_hub:0, ta_plan:0, ta_record:0, ta_choices:0};
+    const tags = /<(\/?)(ta_hub|ta_plan|ta_record|ta_choices)(?=[\s/>])[^<>]*>/gi;
+    const stacks = new Map(Object.keys(counts).map(k => [k, []]));
+    const ranges = [];
+    let match;
+    while ((match = tags.exec(text)) !== null) {
+        const key = match[2].toLowerCase();
+        const stack = stacks.get(key);
+        if (match[1]) {
+            if (stack.length) {
+                ranges.push([stack.pop(), tags.lastIndex]);
+                counts[key]++;
+            }
+        } else if (!/\/\s*>$/.test(match[0])) {
+            stack.push(match.index);
+        }
+    }
+    if (!ranges.length) return {text, counts};
+    ranges.sort((a,b) => a[0] - b[0]);
+    const kept = [];
+    let offset = 0;
+    for (const [start,end] of ranges) {
+        if (start >= offset) kept.push(text.slice(offset, start), '\n');
+        offset = Math.max(offset, end);
+    }
+    kept.push(text.slice(offset));
+    return {text:kept.join(''), counts};
+}
+
 function onSendData(kind, data) {
     try {
         if (!S.enabled || !S.sendEnabled) return;
@@ -8506,14 +8539,12 @@ function onSendData(kind, data) {
         const parts = breakdownPrompt(data.prompt);
         /* 只按「最新正文」里出现的档案名挑（正文先过智绘姬正则）；拿不到正文才退回整条 prompt */
         const bodyText = sendBodyTextFor(data);
-        // 本地补丁 hub1：只过滤角色匹配用的副本。过滤后即使为空，也不再回退到原请求。
-        let hubCount = 0;
-        const dnaMatchText = String(bodyText || baseText || '').replace(
-            /<ta_hub(?=[\s>])[^>]*>[\s\S]*?<\/ta_hub\s*>/gi,
-            () => { hubCount++; return '\n'; }
-        );
-        log('[正文匹配版] 已排除 ' + hubCount + ' 个 ta_hub 状态栏，仅用于角色筛选');
-        let recs = pickSendRecords(dnaMatchText), scene = '';
+        const filtered = dnaProV2MatchSource(bodyText || baseText);
+        // 过滤后即使为空，也只让强制发送继续生效，不能重新使用未过滤文本。
+        let recs = pickSendRecords(filtered.text), scene = '';
+        log('[DNA Pro V2] 仅筛选角色 · 排除块数 ' +
+            Object.entries(filtered.counts).map(([key,n]) => key + '=' + n).join('，') +
+            '；图鉴联动前匹配 ' + recs.length + ' 份');
         try { ({rows:recs, scene} = atlasSend(recs,kind,data,bodyText)); }
         catch (e) { console.warn('[DNA] 图鉴联动失败，使用原档',e); }
         const block = [buildSendBlock(recs),scene && '【🏞️场景场记】'+scene].filter(Boolean).join('\n');

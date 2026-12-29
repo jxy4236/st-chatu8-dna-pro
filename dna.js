@@ -8506,7 +8506,14 @@ function onSendData(kind, data) {
         const parts = breakdownPrompt(data.prompt);
         /* 只按「最新正文」里出现的档案名挑（正文先过智绘姬正则）；拿不到正文才退回整条 prompt */
         const bodyText = sendBodyTextFor(data);
-        let recs = pickSendRecords(bodyText || baseText), scene = '';
+        // 本地补丁 hub1：只过滤角色匹配用的副本。过滤后即使为空，也不再回退到原请求。
+        let hubCount = 0;
+        const dnaMatchText = String(bodyText || baseText || '').replace(
+            /<ta_hub(?=[\s>])[^>]*>[\s\S]*?<\/ta_hub\s*>/gi,
+            () => { hubCount++; return '\n'; }
+        );
+        log('[正文匹配版] 已排除 ' + hubCount + ' 个 ta_hub 状态栏，仅用于角色筛选');
+        let recs = pickSendRecords(dnaMatchText), scene = '';
         try { ({rows:recs, scene} = atlasSend(recs,kind,data,bodyText)); }
         catch (e) { console.warn('[DNA] 图鉴联动失败，使用原档',e); }
         const block = [buildSendBlock(recs),scene && '【🏞️场景场记】'+scene].filter(Boolean).join('\n');
